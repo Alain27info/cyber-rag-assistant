@@ -13,7 +13,8 @@ SOURCES_FILE = DATA_DIR / "sources.csv" # liste des documents du corpus
 # --- Hyperparamètres (ajustés aux étapes suivantes) ------------------------
 CHUNK_SIZE = 800        # nombre de caractères par segment
 CHUNK_OVERLAP = 150     # chevauchement entre segments consécutifs
-TOP_K = 4               # nombre de passages récupérés par question
+TOP_K = 4               # nombre de segments récupérés par question
+RETRIEVAL_METHOD = "dense"  # "dense", "bm25" ou "hybrid" (voir eval/evaluate_retrieval.py)
 
 # Modèle d'embeddings multilingue (gère bien le français)
 EMBEDDING_MODEL = "intfloat/multilingual-e5-small"

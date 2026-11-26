@@ -47,7 +47,7 @@ au moment de la question, les passages pertinents du corpus :
 - [x] **Étape 2** — Découpage des documents en segments (*chunking*)
 - [x] **Étape 3** — Création des embeddings
 - [x] **Étape 4** — Indexation dans une base vectorielle
-- [ ] **Étape 5** — Recherche des passages pertinents (*retrieval*)
+- [x] **Étape 5** — Recherche des passages pertinents (*retrieval*)
 - [ ] **Étape 6** — Génération de réponses avec un LLM
 - [ ] **Étape 7** — API FastAPI
 - [ ] **Étape 8** — Interface Streamlit
@@ -192,6 +192,46 @@ le garantir.
 vectorielle se justifie par la persistance, les métadonnées, le filtrage, et le passage
 à l'échelle si le corpus grossit.
 
+## 🔎 Recherche des passages (`src/rag/retrieval.py`)
+
+### Un jeu de test pour mesurer
+
+[`eval/retrieval_questions.jsonl`](eval/retrieval_questions.jsonl) contient
+**30 questions** formulées comme un salarié les poserait. Chacune indique la ou les
+fiches qui contiennent la réponse. On mesure à quel rang apparaît la première bonne
+fiche :
+
+- **Hit@1** : la bonne fiche est classée première ;
+- **Hit@4** : la bonne fiche est dans les 4 passages donnés au LLM ;
+- **MRR** (*Mean Reciprocal Rank*) : moyenne de 1/rang ; 1 = toujours premier.
+
+### Trois méthodes comparées
+
+| Méthode | Principe | Hit@1 | Hit@4 | MRR |
+|---|---|---:|---:|---:|
+| **Dense** | similarité des embeddings (sens) | **90 %** | **100 %** | 0,94 |
+| BM25 | mots-clés pondérés par leur rareté | 70 % | 93 % | 0,80 |
+| Hybride | fusion des rangs dense + BM25 (RRF) | **90 %** | **100 %** | 0,95 |
+
+- **BM25 seul** échoue quand la question n'emploie pas les mots du document :
+  *« Quelqu'un s'est connecté à ma messagerie à ma place »* ne contient ni « piratage »
+  ni « compte ».
+- **L'hybride** corrige 3 erreurs de la recherche dense (SMS bancaire, payer la rançon,
+  messagerie piratée), mais en crée 3 autres (ransomwares, double authentification,
+  cloud personnel). Le bilan est nul.
+- **Décision** : à performance égale, on garde la méthode la plus simple, la recherche
+  **dense** (`RETRIEVAL_METHOD` dans `config.py`). L'hybride reste disponible. Avec
+  30 questions, un écart d'une ou deux questions n'est pas significatif.
+- **Biais possible** : les questions ont été écrites en connaissant le corpus. De vraies
+  questions d'utilisateurs seraient plus difficiles.
+
+### Fusion des segments voisins
+
+Dans 21 questions sur 30, le top 4 contient **deux segments consécutifs** d'une même
+page, qui partagent jusqu'à 150 caractères à cause du chevauchement. Ils sont
+fusionnés en un seul passage continu, sans le texte en double. Le LLM reçoit ainsi
+moins de passages, mais plus complets.
+
 ## 📁 Structure du dépôt
 
 ```
@@ -202,7 +242,9 @@ vectorielle se justifie par la persistance, les métadonnées, le filtrage, et l
 │   ├── sources.csv       # liste des documents du corpus (titre, URL)
 │   ├── raw/              # PDF du corpus
 │   └── processed/        # textes extraits et segments (générés)
-├── eval/                 # jeu de questions de test et scripts d'évaluation
+├── eval/
+│   ├── retrieval_questions.jsonl  # 30 questions de test (fiches attendues)
+│   └── evaluate_retrieval.py      # Hit@1, Hit@4, MRR par méthode
 ├── notebooks/            # explorations
 ├── scripts/
 │   ├── download_corpus.py
@@ -214,7 +256,8 @@ vectorielle se justifie par la persistance, les métadonnées, le filtrage, et l
 │   ├── ingestion.py      # extraction et nettoyage des PDF
 │   ├── chunking.py       # découpage en segments
 │   ├── embeddings.py     # vectorisation (E5)
-│   └── vectorstore.py    # index ChromaDB et recherche
+│   ├── vectorstore.py    # index ChromaDB
+│   └── retrieval.py      # recherche dense / BM25 / hybride
 └── tests/                # tests unitaires (pytest)
 ```
 
@@ -239,6 +282,8 @@ python -m rag.embeddings            # vectorise les segments -> data/processed/e
 python -m rag.vectorstore           # construit l'index ChromaDB -> data/index/
 python scripts/demo_embeddings.py   # démo : similarités et mini-recherche
 python scripts/demo_vectorstore.py  # démo : persistance, exactitude, passage à l'échelle
+python eval/evaluate_retrieval.py   # compare les méthodes de recherche
+python -m rag.retrieval "ma question"   # teste une recherche
 pytest                              # lance les tests
 ```
 

@@ -12,3 +12,6 @@ numpy>=1.26
 
 # Étape 4 — base vectorielle
 chromadb>=1.0
+
+# Étape 5 — recherche lexicale
+rank-bm25>=0.2

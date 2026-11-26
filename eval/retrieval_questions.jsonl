@@ -1,0 +1,30 @@
+{"id": "q01", "question": "J'ai reçu un SMS qui me demande mes coordonnées bancaires, que faire ?", "expected_docs": ["cm_hameconnage"]}
+{"id": "q02", "question": "Sur quel site signaler un mail frauduleux ?", "expected_docs": ["cm_hameconnage"]}
+{"id": "q03", "question": "Quel numéro appeler pour être conseillé après une tentative de phishing ?", "expected_docs": ["cm_hameconnage"]}
+{"id": "q04", "question": "Que risque pénalement l'auteur d'un hameçonnage ?", "expected_docs": ["cm_hameconnage"]}
+{"id": "q05", "question": "Un message bloque mon écran et me demande d'appeler un technicien Microsoft", "expected_docs": ["cm_faux_support_technique"]}
+{"id": "q06", "question": "Le pseudo-technicien a pris le contrôle de mon PC à distance, que faire ?", "expected_docs": ["cm_faux_support_technique"]}
+{"id": "q07", "question": "Mes fichiers sont chiffrés et on me demande une rançon", "expected_docs": ["cm_rancongiciels_pro"]}
+{"id": "q08", "question": "Faut-il payer la rançon demandée par les pirates ?", "expected_docs": ["cm_rancongiciels_pro"]}
+{"id": "q09", "question": "Comment protéger mon entreprise contre les ransomwares ?", "expected_docs": ["cm_rancongiciels_pro"]}
+{"id": "q10", "question": "Quelles infractions pénales s'appliquent à une attaque par rançongiciel ?", "expected_docs": ["cm_rancongiciels_pro"]}
+{"id": "q11", "question": "Quelle longueur minimale pour un mot de passe ?", "expected_docs": ["cm_mots_de_passe"]}
+{"id": "q12", "question": "Est-ce une bonne idée d'utiliser le même mot de passe partout ?", "expected_docs": ["cm_mots_de_passe", "cm_usages_pro_perso", "cm_10_mesures_securite_numerique"]}
+{"id": "q13", "question": "Comment retenir des mots de passe complexes ?", "expected_docs": ["cm_mots_de_passe"]}
+{"id": "q14", "question": "Qu'est-ce que la double authentification ?", "expected_docs": ["cm_mots_de_passe", "cm_reseaux_sociaux", "cm_piratage_compte"]}
+{"id": "q15", "question": "Quelqu'un s'est connecté à ma messagerie à ma place", "expected_docs": ["cm_piratage_compte"]}
+{"id": "q16", "question": "Mon compte Facebook a été piraté, que faire ?", "expected_docs": ["cm_piratage_compte", "cm_reseaux_sociaux"]}
+{"id": "q17", "question": "Pourquoi faut-il installer les mises à jour ?", "expected_docs": ["cm_mises_a_jour"]}
+{"id": "q18", "question": "Comment reconnaître une fausse mise à jour ?", "expected_docs": ["cm_mises_a_jour"]}
+{"id": "q19", "question": "Mon vieil appareil ne reçoit plus de mises à jour, comment le protéger ?", "expected_docs": ["cm_mises_a_jour"]}
+{"id": "q20", "question": "À quelle fréquence faut-il sauvegarder ses données ?", "expected_docs": ["cm_sauvegardes"]}
+{"id": "q21", "question": "Faut-il laisser le disque de sauvegarde branché en permanence ?", "expected_docs": ["cm_sauvegardes", "cm_rancongiciels_pro"]}
+{"id": "q22", "question": "Comment protéger mon smartphone en cas de vol ?", "expected_docs": ["cm_appareils_mobiles"]}
+{"id": "q23", "question": "À quoi sert le code IMEI ?", "expected_docs": ["cm_appareils_mobiles"]}
+{"id": "q24", "question": "Quelles autorisations accorder aux applications de mon téléphone ?", "expected_docs": ["cm_appareils_mobiles"]}
+{"id": "q25", "question": "Comment régler la confidentialité de mon profil sur les réseaux sociaux ?", "expected_docs": ["cm_reseaux_sociaux"]}
+{"id": "q26", "question": "Est-il risqué de se connecter à d'autres sites avec son compte Facebook ?", "expected_docs": ["cm_reseaux_sociaux"]}
+{"id": "q27", "question": "Puis-je stocker des documents de travail sur mon cloud personnel ?", "expected_docs": ["cm_usages_pro_perso"]}
+{"id": "q28", "question": "Puis-je brancher une clé USB trouvée sur mon ordinateur professionnel ?", "expected_docs": ["cm_usages_pro_perso"]}
+{"id": "q29", "question": "Est-il dangereux d'utiliser le wifi d'un café ?", "expected_docs": ["cm_10_mesures_securite_numerique", "cm_appareils_mobiles", "cm_reseaux_sociaux", "cm_usages_pro_perso", "cm_piratage_compte"]}
+{"id": "q30", "question": "Quelles sont les règles de base de la sécurité numérique ?", "expected_docs": ["cm_10_mesures_securite_numerique"]}
