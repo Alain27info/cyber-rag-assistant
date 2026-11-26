@@ -46,7 +46,7 @@ au moment de la question, les passages pertinents du corpus :
 - [x] **Étape 1** — Constitution du corpus et extraction du texte des PDF
 - [x] **Étape 2** — Découpage des documents en segments (*chunking*)
 - [x] **Étape 3** — Création des embeddings
-- [ ] **Étape 4** — Indexation dans une base vectorielle
+- [x] **Étape 4** — Indexation dans une base vectorielle
 - [ ] **Étape 5** — Recherche des passages pertinents (*retrieval*)
 - [ ] **Étape 6** — Génération de réponses avec un LLM
 - [ ] **Étape 7** — API FastAPI
@@ -152,6 +152,46 @@ Le corpus entier (130 segments) est vectorisé en environ 11 secondes sur proces
   et la fiche *Rançongiciels* n'arrive qu'en 3ᵉ position. C'est une piste d'amélioration
   (re-ranking, recherche hybride), à mesurer à l'étape 9.
 
+## 🗄️ Base vectorielle (`src/rag/vectorstore.py`)
+
+Les vecteurs sont rangés dans **ChromaDB**, avec le texte et les métadonnées de
+chaque segment (titre, page, URL). L'index est **persisté sur disque** (`data/index/`) :
+on le construit une fois, puis chaque recherche le réutilise sans rien recalculer.
+
+ChromaDB indexe les vecteurs avec **HNSW** (*Hierarchical Navigable Small World*). C'est
+un graphe à plusieurs niveaux où chaque vecteur est relié à quelques voisins. La
+recherche saute de proche en proche vers la zone de la question au lieu de comparer
+tous les vecteurs, comme on passe d'une autoroute à une route puis à une rue. C'est une
+recherche **approximative** (ANN) : elle trouve presque toujours les vrais voisins, sans
+le garantir.
+
+| Choix | Valeur | Justification |
+|---|---|---|
+| Distance | cosinus | cohérent avec les vecteurs normalisés de l'étape 3 |
+| Fonction d'embedding de Chroma | désactivée | on fournit nos propres vecteurs E5 |
+| Reconstruction | suppression puis recréation | idempotente : jamais de doublons |
+
+**Mesures** (`scripts/demo_vectorstore.py`) :
+
+- Sur notre corpus (130 segments), HNSW renvoie **exactement** le même top 4 que la
+  recherche exhaustive pour les 5 questions testées.
+- Sur 100 000 vecteurs synthétiques regroupés par thèmes :
+
+  | Méthode | Temps par question | Rappel@4 |
+  |---|---:|---:|
+  | Recherche exhaustive (numpy) | 10,3 ms | 100 % |
+  | HNSW (ChromaDB) | 2,2 ms | 98 % |
+
+  HNSW est environ 5 fois plus rapide, pour 2 % de voisins manqués, et l'écart grandit
+  avec la taille du corpus. La construction de l'index prend environ 30 s, mais une
+  seule fois.
+- **Filtrage par métadonnées** : on peut chercher dans un seul document, par exemple
+  `where={"doc_id": "cm_piratage_compte"}`.
+
+**Conclusion honnête** : pour 130 segments, une simple recherche numpy suffirait. La base
+vectorielle se justifie par la persistance, les métadonnées, le filtrage, et le passage
+à l'échelle si le corpus grossit.
+
 ## 📁 Structure du dépôt
 
 ```
@@ -167,12 +207,14 @@ Le corpus entier (130 segments) est vectorisé en environ 11 secondes sur proces
 ├── scripts/
 │   ├── download_corpus.py
 │   ├── compare_chunk_sizes.py
-│   └── demo_embeddings.py
+│   ├── demo_embeddings.py
+│   └── demo_vectorstore.py
 ├── src/rag/              # cœur du pipeline RAG
 │   ├── config.py         # paramètres centralisés
 │   ├── ingestion.py      # extraction et nettoyage des PDF
 │   ├── chunking.py       # découpage en segments
-│   └── embeddings.py     # vectorisation (E5)
+│   ├── embeddings.py     # vectorisation (E5)
+│   └── vectorstore.py    # index ChromaDB et recherche
 └── tests/                # tests unitaires (pytest)
 ```
 
@@ -194,7 +236,9 @@ python scripts/download_corpus.py   # télécharge les PDF listés dans data/sou
 python -m rag.ingestion             # extrait le texte -> data/processed/pages.jsonl
 python -m rag.chunking              # découpe en segments -> data/processed/chunks.jsonl
 python -m rag.embeddings            # vectorise les segments -> data/processed/embeddings.npy
+python -m rag.vectorstore           # construit l'index ChromaDB -> data/index/
 python scripts/demo_embeddings.py   # démo : similarités et mini-recherche
+python scripts/demo_vectorstore.py  # démo : persistance, exactitude, passage à l'échelle
 pytest                              # lance les tests
 ```
 
