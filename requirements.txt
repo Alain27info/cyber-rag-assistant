@@ -1,3 +1,4 @@
 # Les dépendances sont ajoutées au fur et à mesure des étapes.
 # Étape 1 — extraction PDF
 pypdf>=5.0
+truststore>=0.9   # certificats HTTPS du système (téléchargement du corpus)

@@ -43,7 +43,7 @@ au moment de la question, les passages pertinents du corpus :
 ## 🗺️ Feuille de route
 
 - [x] **Étape 0** — Mise en place du projet (structure, environnement, Git)
-- [ ] **Étape 1** — Constitution du corpus et extraction du texte des PDF
+- [x] **Étape 1** — Constitution du corpus et extraction du texte des PDF
 - [ ] **Étape 2** — Découpage des documents en segments (*chunking*)
 - [ ] **Étape 3** — Création des embeddings
 - [ ] **Étape 4** — Indexation dans une base vectorielle
@@ -64,6 +64,29 @@ d'origine, est dans [`data/sources.csv`](data/sources.csv).
 [Licence Ouverte / Open Licence Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/).
 Source : cybermalveillance.gouv.fr. Ce projet n'est pas affilié à cybermalveillance.gouv.fr.
 
+**Volume** : 11 documents, 24 pages, environ 73 000 caractères après nettoyage.
+
+### Extraction et nettoyage (`src/rag/ingestion.py`)
+
+Le texte est extrait **page par page** avec `pypdf`. Chaque page garde ses métadonnées
+(document, titre, URL d'origine, numéro de page) pour que l'assistant puisse citer ses
+sources. Les fiches sont des plaquettes mises en page : texte en colonnes, encadrés,
+texte qui contourne les illustrations. L'extraction brute est donc bruitée, et le
+nettoyage se fait en trois passes :
+
+| Problème observé | Traitement |
+|---|---|
+| Mentions légales et partenaires répétés dans **chaque** fiche | suppression des lignes qui correspondent à une liste de motifs explicites |
+| Artefacts graphiques (« 123456 » isolé, codes de version) | suppression de la ligne, mais seulement si elle ne contient rien d'autre |
+| Phrases hachées par la mise en page, césures (« les-↵quels ») | recollage : une ligne qui commence par une minuscule prolonge la précédente |
+| Absence de titre dans les métadonnées des PDF | titres lus dans `data/sources.csv` |
+
+**Limite connue** : certains mots restent coupés par des espaces issues de la
+justification du texte (« combi nai sons »). Le cas est rare et a peu d'effet sur la
+recherche sémantique.
+
+Le résultat est enregistré dans `data/processed/pages.jsonl`, avec un objet JSON par page.
+
 ## 📁 Structure du dépôt
 
 ```
@@ -79,7 +102,8 @@ Source : cybermalveillance.gouv.fr. Ce projet n'est pas affilié à cybermalveil
 ├── scripts/
 │   └── download_corpus.py
 ├── src/rag/              # cœur du pipeline RAG
-│   └── config.py         # paramètres centralisés
+│   ├── config.py         # paramètres centralisés
+│   └── ingestion.py      # extraction et nettoyage des PDF
 └── tests/                # tests unitaires (pytest)
 ```
 
@@ -98,6 +122,8 @@ pip install -e .
 
 ```bash
 python scripts/download_corpus.py   # télécharge les PDF listés dans data/sources.csv
+python -m rag.ingestion             # extrait le texte -> data/processed/pages.jsonl
+pytest                              # lance les tests
 ```
 
 ## 📊 Résultats
