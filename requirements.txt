@@ -2,3 +2,6 @@
 # Étape 1 — extraction PDF
 pypdf>=5.0
 truststore>=0.9   # certificats HTTPS du système (téléchargement du corpus)
+
+# Étape 2 — découpage en segments
+langchain-text-splitters>=0.3

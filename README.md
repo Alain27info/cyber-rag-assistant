@@ -44,7 +44,7 @@ au moment de la question, les passages pertinents du corpus :
 
 - [x] **Étape 0** — Mise en place du projet (structure, environnement, Git)
 - [x] **Étape 1** — Constitution du corpus et extraction du texte des PDF
-- [ ] **Étape 2** — Découpage des documents en segments (*chunking*)
+- [x] **Étape 2** — Découpage des documents en segments (*chunking*)
 - [ ] **Étape 3** — Création des embeddings
 - [ ] **Étape 4** — Indexation dans une base vectorielle
 - [ ] **Étape 5** — Recherche des passages pertinents (*retrieval*)
@@ -87,6 +87,39 @@ recherche sémantique.
 
 Le résultat est enregistré dans `data/processed/pages.jsonl`, avec un objet JSON par page.
 
+## ✂️ Découpage en segments (`src/rag/chunking.py`)
+
+Une page (environ 3 000 caractères) traite de plusieurs sujets. On la découpe en
+**segments** plus courts, pour trois raisons :
+
+1. **Précision de la recherche** : le vecteur d'un segment court représente un sujet
+   précis, alors que celui d'une page entière est une moyenne floue de plusieurs sujets.
+2. **Taille du prompt** : on pourra donner au LLM plusieurs segments pertinents sans le
+   noyer sous du texte inutile.
+3. **Limite du modèle d'embeddings** : E5 ne lit que 512 tokens et ignore la suite.
+
+Le découpage utilise le `RecursiveCharacterTextSplitter` de LangChain. Il coupe
+d'abord aux frontières naturelles : paragraphe, puis ligne, puis phrase, puis mot.
+Un **chevauchement** (*overlap*) de 150 caractères répète la fin d'un segment au
+début du suivant, pour qu'une idée à cheval sur deux segments ne soit pas perdue.
+Chaque segment garde le titre, l'URL et la page de son document.
+
+**Choix de la taille** (`scripts/compare_chunk_sizes.py`) :
+
+| Taille max (car.) | Chevauchement | Segments | Taille médiane | Segments < 200 car. |
+|---:|---:|---:|---:|---:|
+| 300 | 50 | 396 | 203 | 191 |
+| 500 | 100 | 241 | 344 | 58 |
+| **800** | **150** | **130** | **666** | **5** |
+| 1200 | 200 | 88 | 1021 | 3 |
+| 2000 | 300 | 51 | 1765 | 1 |
+
+À 300 caractères, la moitié des segments sont des fragments sans contexte : un titre
+isolé (« 4 UTILISEZ UN ANTIVIRUS ») ou une fin de phrase (« ou d'un lien qui vous
+attirerait sur un site malveillant. »). Au-delà de 1 200 caractères, un segment mélange
+plusieurs conseils. **800 caractères** (environ 200 tokens) est un bon compromis de
+départ. Ce choix sera confirmé ou corrigé par l'évaluation de l'étape 9.
+
 ## 📁 Structure du dépôt
 
 ```
@@ -100,10 +133,12 @@ Le résultat est enregistré dans `data/processed/pages.jsonl`, avec un objet JS
 ├── eval/                 # jeu de questions de test et scripts d'évaluation
 ├── notebooks/            # explorations
 ├── scripts/
-│   └── download_corpus.py
+│   ├── download_corpus.py
+│   └── compare_chunk_sizes.py
 ├── src/rag/              # cœur du pipeline RAG
 │   ├── config.py         # paramètres centralisés
-│   └── ingestion.py      # extraction et nettoyage des PDF
+│   ├── ingestion.py      # extraction et nettoyage des PDF
+│   └── chunking.py       # découpage en segments
 └── tests/                # tests unitaires (pytest)
 ```
 
@@ -123,6 +158,7 @@ pip install -e .
 ```bash
 python scripts/download_corpus.py   # télécharge les PDF listés dans data/sources.csv
 python -m rag.ingestion             # extrait le texte -> data/processed/pages.jsonl
+python -m rag.chunking              # découpe en segments -> data/processed/chunks.jsonl
 pytest                              # lance les tests
 ```
 
