@@ -5,3 +5,7 @@ truststore>=0.9   # certificats HTTPS du système (téléchargement du corpus)
 
 # Étape 2 — découpage en segments
 langchain-text-splitters>=0.3
+
+# Étape 3 — embeddings (PyTorch CPU : pip install torch --index-url https://download.pytorch.org/whl/cpu)
+sentence-transformers>=3.0
+numpy>=1.26

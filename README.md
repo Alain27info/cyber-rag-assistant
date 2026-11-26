@@ -45,7 +45,7 @@ au moment de la question, les passages pertinents du corpus :
 - [x] **Étape 0** — Mise en place du projet (structure, environnement, Git)
 - [x] **Étape 1** — Constitution du corpus et extraction du texte des PDF
 - [x] **Étape 2** — Découpage des documents en segments (*chunking*)
-- [ ] **Étape 3** — Création des embeddings
+- [x] **Étape 3** — Création des embeddings
 - [ ] **Étape 4** — Indexation dans une base vectorielle
 - [ ] **Étape 5** — Recherche des passages pertinents (*retrieval*)
 - [ ] **Étape 6** — Génération de réponses avec un LLM
@@ -120,6 +120,38 @@ attirerait sur un site malveillant. »). Au-delà de 1 200 caractères, un segme
 plusieurs conseils. **800 caractères** (environ 200 tokens) est un bon compromis de
 départ. Ce choix sera confirmé ou corrigé par l'évaluation de l'étape 9.
 
+## 🔢 Embeddings (`src/rag/embeddings.py`)
+
+Chaque segment est transformé en un **vecteur de 384 nombres** qui représente son sens.
+Deux textes de sens proche ont des vecteurs proches, même sans mot commun. La proximité
+se mesure par **similarité cosinus**. Les vecteurs sont normalisés (longueur 1) : la
+similarité cosinus se réduit alors à un simple produit scalaire.
+
+| Choix | Valeur | Justification |
+|---|---|---|
+| Modèle | `intfloat/multilingual-e5-small` | multilingue (français), 384 dimensions, assez léger pour un processeur ordinaire |
+| Préfixes | `query:` / `passage:` | E5 a été entraîné avec ces préfixes, les omettre dégrade la recherche |
+| En-tête contextuel | titre du document + segment | un segment isolé (« CONSERVEZ LES PREUVES… ») ne dit pas de quelle fiche il vient |
+| Normalisation | oui | cosinus = produit scalaire, donc calcul rapide |
+
+Le corpus entier (130 segments) est vectorisé en environ 11 secondes sur processeur.
+
+**Observations** (`scripts/demo_embeddings.py`) :
+
+- Une **recherche sémantique** fonctionne déjà : *« J'ai cliqué sur un lien bizarre dans
+  un mail »* renvoie en premier la fiche *Hameçonnage*, alors que le mot « hameçonnage »
+  n'apparaît pas dans la question.
+- Les scores d'E5 sont **tassés** entre 0,75 et 1 : même une recette de tarte obtient
+  0,79 face à « mot de passe volé ». Un score isolé n'a donc pas de sens, seul le
+  **classement** compte.
+- Les embeddings restent sensibles aux mots : *« J'ai oublié mon mot de passe »* (0,965)
+  est jugé plus proche de *« Mon mot de passe a été volé »* que *« Mes identifiants ont
+  été compromis »* (0,914).
+- Il y a un **échec partiel** : *« Mon ordinateur est bloqué et on me demande une
+  rançon »* place d'abord la fiche *Faux support technique*, à cause du mot « bloqué »,
+  et la fiche *Rançongiciels* n'arrive qu'en 3ᵉ position. C'est une piste d'amélioration
+  (re-ranking, recherche hybride), à mesurer à l'étape 9.
+
 ## 📁 Structure du dépôt
 
 ```
@@ -134,11 +166,13 @@ départ. Ce choix sera confirmé ou corrigé par l'évaluation de l'étape 9.
 ├── notebooks/            # explorations
 ├── scripts/
 │   ├── download_corpus.py
-│   └── compare_chunk_sizes.py
+│   ├── compare_chunk_sizes.py
+│   └── demo_embeddings.py
 ├── src/rag/              # cœur du pipeline RAG
 │   ├── config.py         # paramètres centralisés
 │   ├── ingestion.py      # extraction et nettoyage des PDF
-│   └── chunking.py       # découpage en segments
+│   ├── chunking.py       # découpage en segments
+│   └── embeddings.py     # vectorisation (E5)
 └── tests/                # tests unitaires (pytest)
 ```
 
@@ -159,6 +193,8 @@ pip install -e .
 python scripts/download_corpus.py   # télécharge les PDF listés dans data/sources.csv
 python -m rag.ingestion             # extrait le texte -> data/processed/pages.jsonl
 python -m rag.chunking              # découpe en segments -> data/processed/chunks.jsonl
+python -m rag.embeddings            # vectorise les segments -> data/processed/embeddings.npy
+python scripts/demo_embeddings.py   # démo : similarités et mini-recherche
 pytest                              # lance les tests
 ```
 
