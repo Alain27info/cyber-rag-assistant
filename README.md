@@ -49,7 +49,7 @@ au moment de la question, les passages pertinents du corpus :
 - [x] **Étape 4** — Indexation dans une base vectorielle
 - [x] **Étape 5** — Recherche des passages pertinents (*retrieval*)
 - [x] **Étape 6** — Génération de réponses avec un LLM
-- [ ] **Étape 7** — API FastAPI
+- [x] **Étape 7** — API FastAPI
 - [ ] **Étape 8** — Interface Streamlit
 - [ ] **Étape 9** — Évaluation de la pertinence des réponses et des sources
 
@@ -278,11 +278,62 @@ passages retrouvés numérotés avec leur titre et leur page, puis la question.
 reformulations parfois inexactes (un conseil adapté à un autre cas, une précision
 ajoutée qui n'est pas dans la fiche). Ces défauts seront mesurés à l'étape 9.
 
+## 🌐 API REST (`api/main.py`)
+
+L'assistant est exposé par une API **FastAPI**. N'importe quelle application (interface
+web, messagerie d'entreprise, script) peut l'interroger en HTTP et recevoir du JSON.
+
+```bash
+uvicorn api.main:app --port 8000
+```
+
+| Route | Rôle | Durée typique (CPU) |
+|---|---|---|
+| `GET /health` | état du service, modèles chargés ou non | instantané |
+| `POST /search` | passages pertinents seuls, sans LLM | < 1 s |
+| `POST /ask` | réponse complète générée et sourcée | 1 à 2 min |
+| `GET /docs` | documentation interactive (Swagger), générée automatiquement | — |
+
+Exemple de requête et de réponse pour `POST /ask` :
+
+```json
+// requête
+{"question": "Que faire si j'ai cliqué sur un lien d'hameçonnage ?", "k": 4}
+
+// réponse
+{
+  "question": "Que faire si j'ai cliqué sur un lien d'hameçonnage ?",
+  "answer": "1. Changez immédiatement votre mot de passe… [1]",
+  "refused": false,
+  "best_score": 0.879,
+  "sources": [{"number": 1, "title": "Fiche réflexe - L'hameçonnage", "page": 1, "url": "https://…", "excerpt": "…"}],
+  "retrieval_seconds": 0.1,
+  "generation_seconds": 92.2
+}
+```
+
+**Choix de conception** :
+
+- **Modèles chargés une seule fois au démarrage** (*lifespan*). Charger E5 et Qwen prend
+  plusieurs secondes et environ 4 Go de RAM : on ne le refait pas à chaque question.
+- **Validation automatique par Pydantic** : une question vide, trop longue (plus de 500
+  caractères) ou un `k` hors de l'intervalle 1 à 10 est rejeté avec une erreur **422**
+  explicite, avant d'atteindre le pipeline.
+- **Routes synchrones et verrou** : FastAPI exécute les routes `def` dans des threads,
+  ce qui permet de répondre à `/health` pendant une génération. Un verrou fait passer
+  les générations l'une après l'autre, car le LLM occupe déjà tous les cœurs.
+- **Tests sans modèle** : `tests/test_api.py` remplace le pipeline par de fausses
+  fonctions et vérifie le contrat de l'API (routes, validation, format JSON) en
+  quelques millisecondes.
+
+Un client d'exemple est fourni : `python scripts/api_client.py "ma question"`.
+
 ## 📁 Structure du dépôt
 
 ```
 .
-├── api/                  # API FastAPI
+├── api/
+│   └── main.py           # API FastAPI : /health, /search, /ask
 ├── app/                  # Interface Streamlit
 ├── data/
 │   ├── sources.csv       # liste des documents du corpus (titre, URL)
@@ -297,7 +348,8 @@ ajoutée qui n'est pas dans la fiche). Ces défauts seront mesurés à l'étape 
 │   ├── compare_chunk_sizes.py
 │   ├── demo_embeddings.py
 │   ├── demo_vectorstore.py
-│   └── demo_generation.py
+│   ├── demo_generation.py
+│   └── api_client.py     # exemple de client de l'API
 ├── src/rag/              # cœur du pipeline RAG
 │   ├── config.py         # paramètres centralisés
 │   ├── ingestion.py      # extraction et nettoyage des PDF
@@ -334,6 +386,7 @@ python eval/evaluate_retrieval.py   # compare les méthodes de recherche
 python -m rag.retrieval "ma question"   # teste une recherche
 python -m rag.generation "ma question"  # pose une question à l'assistant
 python scripts/demo_generation.py   # démo : sans RAG vs avec RAG, hors sujet
+uvicorn api.main:app --port 8000    # lance l'API (documentation : http://localhost:8000/docs)
 pytest                              # lance les tests
 ```
 

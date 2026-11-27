@@ -25,3 +25,6 @@ data/index/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Configuration locale de Claude Code
+.claude/
