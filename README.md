@@ -35,7 +35,7 @@ au moment de la question, les passages pertinents du corpus :
 | Orchestration | LangChain |
 | Embeddings | Hugging Face (`sentence-transformers`, modèle multilingue E5) |
 | Base vectorielle | ChromaDB (ou FAISS) |
-| LLM | Hugging Face Transformers (modèle *instruct* léger) |
+| LLM | Qwen2.5-3B quantifié 4 bits via Ollama (llama.cpp) ; Hugging Face Transformers en alternative |
 | API | FastAPI |
 | Interface | Streamlit |
 | Évaluation | jeu de questions de test + métriques de recherche et de réponse |
@@ -51,7 +51,7 @@ au moment de la question, les passages pertinents du corpus :
 - [x] **Étape 6** — Génération de réponses avec un LLM
 - [x] **Étape 7** — API FastAPI
 - [x] **Étape 8** — Interface Streamlit
-- [ ] **Étape 9** — Évaluation de la pertinence des réponses et des sources
+- [x] **Étape 9** — Évaluation de la pertinence des réponses et des sources
 
 ## 📚 Corpus
 
@@ -274,9 +274,36 @@ passages retrouvés numérotés avec leur titre et leur page, puis la question.
    C'est une protection utile mais fragile : une question légitime mal couverte peut
    être refusée.
 
-**Limites restantes** : environ 1 à 2 minutes par réponse sur processeur ; des
-reformulations parfois inexactes (un conseil adapté à un autre cas, une précision
-ajoutée qui n'est pas dans la fiche). Ces défauts seront mesurés à l'étape 9.
+**Limites de cette première version** : 1 à 2 minutes par réponse sur processeur, et
+des reformulations parfois inexactes. Les deux sont traitées dans la section suivante.
+
+### ⚡ Accélération : Ollama et quantification 4 bits
+
+Générer un token oblige à relire tous les paramètres du modèle en mémoire. Sur
+processeur, la vitesse est donc limitée par la **bande passante mémoire**, pas par le
+calcul (d'où le gain du bfloat16 sur le float32). Deux leviers :
+
+- **la quantification en 4 bits** : 4 fois moins de données à lire qu'en 16 bits, pour
+  une perte de qualité généralement faible ;
+- **llama.cpp, via Ollama** : des calculs écrits pour les processeurs (AVX2), alors que
+  PyTorch émule le bfloat16 sur ce processeur (Ryzen 7 7730U).
+
+Le moteur est interchangeable (`LLM_BACKEND` dans `config.py`). Mesures sur 3 vraies
+questions (`scripts/benchmark_llm.py`) :
+
+| Moteur | Taille | Premier mot | Réponse complète |
+|---|---:|---:|---:|
+| Transformers, Qwen2.5-1.5B, bfloat16 | 3,1 Go | — | ~126 s |
+| Ollama, `qwen2.5:1.5b`, 4 bits | 1,0 Go | 5,8 s | **17,6 s** (≈ 7×) |
+| Ollama, `qwen2.5:3b`, 4 bits | 1,9 Go | 11,1 s | **22,8 s** (≈ 5,5×) |
+
+Le modèle **3B** est retenu : deux fois plus de paramètres que le 1.5B d'origine, plus
+léger sur disque grâce à la quantification, et nettement meilleur (voir l'évaluation).
+
+**Streaming** : la route `POST /ask/stream` envoie d'abord les sources, puis la réponse
+morceau par morceau (NDJSON). L'interface affiche les mots au fil de la génération : le
+temps total ne change pas, mais l'utilisateur lit la réponse au bout de quelques
+secondes.
 
 ## 🌐 API REST (`api/main.py`)
 
@@ -377,7 +404,12 @@ sans navigateur, avec une API simulée.
 │   └── processed/        # textes extraits et segments (générés)
 ├── eval/
 │   ├── retrieval_questions.jsonl  # 30 questions de test (fiches attendues)
-│   └── evaluate_retrieval.py      # Hit@1, Hit@4, MRR par méthode
+│   ├── evaluate_retrieval.py      # recherche : Hit@1, Hit@4, MRR par méthode
+│   ├── guard_questions.jsonl      # 24 questions jamais vues (garde-fou)
+│   ├── evaluate_guard.py          # garde-fou : acceptées / refusées
+│   ├── answer_questions.jsonl     # 14 questions à fait vérifiable
+│   ├── evaluate_answers.py        # réponses : faits, fidélité, citations, refus
+│   └── results/                   # réponses et métriques par moteur et prompt
 ├── notebooks/            # explorations
 ├── scripts/
 │   ├── download_corpus.py
@@ -385,6 +417,7 @@ sans navigateur, avec une API simulée.
 │   ├── demo_embeddings.py
 │   ├── demo_vectorstore.py
 │   ├── demo_generation.py
+│   ├── benchmark_llm.py  # vitesse des moteurs de génération
 │   └── api_client.py     # exemple de client de l'API
 ├── src/rag/              # cœur du pipeline RAG
 │   ├── config.py         # paramètres centralisés
@@ -393,7 +426,8 @@ sans navigateur, avec une API simulée.
 │   ├── embeddings.py     # vectorisation (E5)
 │   ├── vectorstore.py    # index ChromaDB
 │   ├── retrieval.py      # recherche dense / BM25 / hybride
-│   └── generation.py     # prompt, garde-fou et LLM (Qwen2.5)
+│   ├── generation.py     # prompt, garde-fou, moteurs LLM, streaming
+│   └── evaluation.py     # métriques d'évaluation des réponses
 └── tests/                # tests unitaires (pytest)
 ```
 
@@ -406,6 +440,9 @@ py -3.12 -m venv .venv
 .venv\Scripts\activate          # Windows  (Linux/macOS : source .venv/bin/activate)
 pip install -r requirements-dev.txt
 pip install -e .
+
+# LLM local : installer Ollama (https://ollama.com), puis
+ollama pull qwen2.5:3b
 ```
 
 ## ▶️ Utilisation
@@ -422,14 +459,87 @@ python eval/evaluate_retrieval.py   # compare les méthodes de recherche
 python -m rag.retrieval "ma question"   # teste une recherche
 python -m rag.generation "ma question"  # pose une question à l'assistant
 python scripts/demo_generation.py   # démo : sans RAG vs avec RAG, hors sujet
+python scripts/benchmark_llm.py      # compare la vitesse des moteurs de génération
+python eval/evaluate_guard.py       # évalue le garde-fou sur des questions jamais vues
+python eval/evaluate_answers.py     # évalue les réponses (faits, fidélité, citations)
 uvicorn api.main:app --port 8000    # lance l'API (documentation : http://localhost:8000/docs)
 streamlit run app/streamlit_app.py  # lance l'interface (http://localhost:8501), API requise
 pytest                              # lance les tests
 ```
 
-## 📊 Résultats
+## 📊 Évaluation (`eval/`)
 
-*À compléter à l'étape 9.*
+### Méthode
+
+Chaque maillon est évalué séparément, sur des jeux de questions écrits à la main :
+
+| Ce qu'on mesure | Jeu de test | Script |
+|---|---|---|
+| Recherche : la bonne fiche est-elle retrouvée ? | 30 questions | `evaluate_retrieval.py` |
+| Garde-fou : refuse-t-il le hors-sujet, et seulement lui ? | 24 questions **jamais vues** | `evaluate_guard.py` |
+| Réponses : exactes, fidèles aux sources, sourcées ? | 14 questions à fait vérifiable | `evaluate_answers.py` |
+
+Les métriques de réponse sont **automatiques, déterministes et explicables**, sans
+« LLM juge » (un petit modèle juge mal, un grand modèle par API est payant) :
+
+- **faits clés** : la réponse contient-elle le fait attendu ? (« 12 » caractères,
+  « 0 805 805 817 », « \*#06# »…, exprimés par des expressions régulières) ;
+- **fidélité numérique** : chaque nombre de la réponse figure-t-il dans les sources ?
+  Un nombre absent a été inventé ou déformé ;
+- **erreurs connues** : par exemple « 8 » caractères pour un mot de passe ;
+- **citations** : présentes, et renvoyant à des sources qui existent ;
+- **refus à tort**, par le garde-fou ou par le LLM lui-même.
+
+### Résultats des réponses (14 questions)
+
+| Métrique | Transformers 1.5B, prompt v2 | Ollama 3B, prompt v2 | **Ollama 3B, prompt v3** |
+|---|---:|---:|---:|
+| Bonne fiche parmi les sources | 100 % | 100 % | **100 %** |
+| Faits clés présents | 61 % | 64 % | **75 %** |
+| Réponses complètes | 57 % | 64 % | **71 %** |
+| Nombre absent des sources | 14 % | 0 % | 7 %¹ |
+| Erreur connue (« 8 caractères ») | 7 % | 0 % | **0 %** |
+| Au moins une citation | 71 % | 86 % | **100 %** |
+| Citation vers une source inexistante | 14 % | 29 % | **0 %** |
+| Refus à tort par le LLM | 0 % | 21 % | 7 %² |
+| Temps de génération moyen | 126 s | 27 s | **32 s** |
+
+¹ Faux positif à la relecture : le modèle a doublé la numérotation (« 3. 3. … »).
+² Réponse incohérente plutôt que refus : elle commence par « je ne trouve pas », puis
+répond correctement.
+
+**Ce que montrent ces chiffres** :
+
+- **La recherche n'est jamais en cause** (100 %) : les pertes d'information viennent
+  toutes de la génération.
+- **Un prompt est réglé pour un modèle donné.** Avec le prompt v2, le 3B confondait les
+  citations `[n]` avec la numérotation de sa liste et refusait 21 % des questions par
+  excès de prudence. Le prompt v3 (citations « (source n) », refus réservé au cas où
+  aucune source ne parle du sujet, réponse directe en premier) corrige ces deux défauts.
+- **Bilan** : 5,5 fois plus rapide, faits clés de 61 % à 75 %, plus de chiffre déformé
+  ni de citation invalide.
+
+### Garde-fou sur 24 questions jamais vues
+
+|  | Acceptée | Refusée |
+|---|---:|---:|
+| Couverte par le corpus (12) | 12 | 0 |
+| Hors corpus (12) | 4 | 8 |
+
+Aucune question légitime n'est refusée, mais 4 questions hors sujet sur 12 passent
+(« attaque DDoS », « impôts en ligne », « forfait mobile », « VPN »). Le seuil semblait
+parfait sur les questions qui avaient servi à le fixer : c'est du **surapprentissage**.
+Il n'a volontairement pas été réajusté sur ces nouvelles questions.
+
+### Limites restantes
+
+- Des conseils encore **omis** malgré une source correcte : « débranchez le disque de
+  sauvegarde », « n'appelez pas le numéro » (faux support technique).
+- Des passages **inventés ou incohérents**, rares mais présents.
+- Des jeux de test **petits** (14 à 30 questions), écrits en connaissant le corpus : de
+  vraies questions d'utilisateurs seraient plus difficiles.
+- Pistes : un modèle plus grand ou une API, un re-ranking des passages, un « LLM juge »
+  (RAGAS) avec un modèle plus puissant, de vraies questions d'utilisateurs.
 
 ## ⚠️ Avertissement
 
