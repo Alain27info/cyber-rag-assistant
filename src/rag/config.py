@@ -18,3 +18,12 @@ RETRIEVAL_METHOD = "dense"  # "dense", "bm25" ou "hybrid" (voir eval/evaluate_re
 
 # Modèle d'embeddings multilingue (gère bien le français)
 EMBEDDING_MODEL = "intfloat/multilingual-e5-small"
+
+# LLM de génération (local, Hugging Face Transformers)
+LLM_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
+LLM_MAX_NEW_TOKENS = 300  # longueur maximale de la réponse (≈ 200 mots)
+
+# Garde-fou : en dessous de ce score cosinus pour le meilleur passage, la question
+# est jugée hors du corpus et le LLM n'est pas appelé. Calibré sur 30 questions du
+# corpus (score min 0,848) et 8 questions hors corpus (score max 0,841).
+RELEVANCE_THRESHOLD = 0.845

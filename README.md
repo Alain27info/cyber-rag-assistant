@@ -48,7 +48,7 @@ au moment de la question, les passages pertinents du corpus :
 - [x] **Étape 3** — Création des embeddings
 - [x] **Étape 4** — Indexation dans une base vectorielle
 - [x] **Étape 5** — Recherche des passages pertinents (*retrieval*)
-- [ ] **Étape 6** — Génération de réponses avec un LLM
+- [x] **Étape 6** — Génération de réponses avec un LLM
 - [ ] **Étape 7** — API FastAPI
 - [ ] **Étape 8** — Interface Streamlit
 - [ ] **Étape 9** — Évaluation de la pertinence des réponses et des sources
@@ -232,6 +232,52 @@ page, qui partagent jusqu'à 150 caractères à cause du chevauchement. Ils sont
 fusionnés en un seul passage continu, sans le texte en double. Le LLM reçoit ainsi
 moins de passages, mais plus complets.
 
+## ✍️ Génération (`src/rag/generation.py`)
+
+Le LLM reçoit un **prompt** en trois parties : des consignes (répondre uniquement à
+partir des sources, les citer avec [1], [2]…, dire « je ne trouve pas » sinon), les
+passages retrouvés numérotés avec leur titre et leur page, puis la question.
+
+| Choix | Valeur | Justification |
+|---|---|---|
+| Modèle | `Qwen/Qwen2.5-1.5B-Instruct` (Apache 2.0) | multilingue, affiné pour suivre des consignes, tourne sur processeur |
+| Précision | bfloat16 | mesuré 1,9× plus rapide que float32 sur CPU (5,4 contre 2,9 tokens/s) |
+| Décodage | glouton (`do_sample=False`) | réponses déterministes, sans « créativité » |
+| Longueur | 300 tokens max, 5 points max | un petit modèle qui écrit longtemps finit par inventer |
+
+### Ce qui n'a pas marché du premier coup
+
+**Version 1** (consignes uniquement dans le message système) :
+
+- la réponse sur l'hameçonnage mélangeait des informations des fiches et des conseils
+  **inventés**, en 11 points, **sans aucune citation** ;
+- sur une question hors sujet (*configurer un routeur Cisco*), le modèle a **inventé
+  une procédure complète** au lieu de dire qu'il ne savait pas.
+
+**Version 2** (deux corrections) :
+
+1. **Consignes répétées après la question.** Un petit modèle tient davantage compte de
+   ce qu'il a lu en dernier. La réponse devient courte (5 points), chaque point cite sa
+   source, et le contenu vient des fiches.
+2. **Garde-fou de pertinence.** Si le meilleur passage a un score cosinus inférieur à
+   **0,845**, la question est jugée hors du corpus : on répond « je ne trouve pas » **sans
+   appeler le LLM**. On n'a pas besoin de compter sur la discipline d'un petit modèle, et
+   on économise une minute de calcul.
+
+   | Questions | Score du meilleur passage |
+   |---|---|
+   | 30 questions du corpus | 0,848 à 0,905 |
+   | 8 questions hors corpus (Cisco, BitLocker, congés payés, recette…) | 0,757 à 0,841 |
+
+   ⚠️ La marge entre les deux groupes est **minuscule** (0,007), une conséquence des
+   scores tassés d'E5 (étape 3), et le seuil a été calibré sur ces mêmes questions.
+   C'est une protection utile mais fragile : une question légitime mal couverte peut
+   être refusée.
+
+**Limites restantes** : environ 1 à 2 minutes par réponse sur processeur ; des
+reformulations parfois inexactes (un conseil adapté à un autre cas, une précision
+ajoutée qui n'est pas dans la fiche). Ces défauts seront mesurés à l'étape 9.
+
 ## 📁 Structure du dépôt
 
 ```
@@ -250,14 +296,16 @@ moins de passages, mais plus complets.
 │   ├── download_corpus.py
 │   ├── compare_chunk_sizes.py
 │   ├── demo_embeddings.py
-│   └── demo_vectorstore.py
+│   ├── demo_vectorstore.py
+│   └── demo_generation.py
 ├── src/rag/              # cœur du pipeline RAG
 │   ├── config.py         # paramètres centralisés
 │   ├── ingestion.py      # extraction et nettoyage des PDF
 │   ├── chunking.py       # découpage en segments
 │   ├── embeddings.py     # vectorisation (E5)
 │   ├── vectorstore.py    # index ChromaDB
-│   └── retrieval.py      # recherche dense / BM25 / hybride
+│   ├── retrieval.py      # recherche dense / BM25 / hybride
+│   └── generation.py     # prompt, garde-fou et LLM (Qwen2.5)
 └── tests/                # tests unitaires (pytest)
 ```
 
@@ -284,6 +332,8 @@ python scripts/demo_embeddings.py   # démo : similarités et mini-recherche
 python scripts/demo_vectorstore.py  # démo : persistance, exactitude, passage à l'échelle
 python eval/evaluate_retrieval.py   # compare les méthodes de recherche
 python -m rag.retrieval "ma question"   # teste une recherche
+python -m rag.generation "ma question"  # pose une question à l'assistant
+python scripts/demo_generation.py   # démo : sans RAG vs avec RAG, hors sujet
 pytest                              # lance les tests
 ```
 
