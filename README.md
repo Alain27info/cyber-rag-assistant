@@ -50,7 +50,7 @@ au moment de la question, les passages pertinents du corpus :
 - [x] **Étape 5** — Recherche des passages pertinents (*retrieval*)
 - [x] **Étape 6** — Génération de réponses avec un LLM
 - [x] **Étape 7** — API FastAPI
-- [ ] **Étape 8** — Interface Streamlit
+- [x] **Étape 8** — Interface Streamlit
 - [ ] **Étape 9** — Évaluation de la pertinence des réponses et des sources
 
 ## 📚 Corpus
@@ -328,13 +328,49 @@ Exemple de requête et de réponse pour `POST /ask` :
 
 Un client d'exemple est fourni : `python scripts/api_client.py "ma question"`.
 
+## 💬 Interface (`app/streamlit_app.py`)
+
+Une interface de discussion **Streamlit** qui appelle l'API. Elle ne contient aucune
+logique RAG : le moteur (API) et l'interface sont séparés, ce qui permet de les faire
+évoluer, de les tester et de les déployer indépendamment.
+
+![Interface CyberRAG](docs/interface.jpg)
+
+*Capture réelle, laissée telle quelle : la réponse affirme « entre 8 et 12 caractères »
+alors que la source [1] indique « au minimum 12 ». Le LLM avait la bonne information
+sous les yeux et l'a déformée. Ce type d'erreur de fidélité est mesuré à l'étape 9.*
+
+- **Les sources d'abord, puis la réponse.** L'interface appelle `/search` (environ 0,1 s)
+  et affiche aussitôt les fiches trouvées, puis `/ask` (1 à 2 min) pour la réponse
+  rédigée. L'utilisateur sait tout de suite sur quoi la réponse va s'appuyer.
+- **Des sources vérifiables.** Chaque source est un lien vers le PDF officiel, ouvert
+  directement à la bonne page (`…pdf#page=2`).
+- **Un refus explicite.** Une question hors du corpus est affichée comme telle, pas
+  comme une réponse.
+- **L'état de l'API** est indiqué dans la barre latérale, et les erreurs sont traduites
+  en messages lisibles (API injoignable, question invalide).
+- **Sécurité** : Streamlit écoute par défaut sur toutes les interfaces réseau.
+  `.streamlit/config.toml` le limite à `localhost`, l'interface n'est donc pas exposée
+  au réseau.
+
+```bash
+uvicorn api.main:app --port 8000      # terminal 1 : l'API
+streamlit run app/streamlit_app.py    # terminal 2 : l'interface -> http://localhost:8501
+```
+
+Les tests (`tests/test_app.py`) utilisent `AppTest` de Streamlit : le script est exécuté
+sans navigateur, avec une API simulée.
+
 ## 📁 Structure du dépôt
 
 ```
 .
 ├── api/
 │   └── main.py           # API FastAPI : /health, /search, /ask
-├── app/                  # Interface Streamlit
+├── app/
+│   ├── streamlit_app.py  # interface de discussion
+│   └── api_client.py     # appels à l'API depuis l'interface
+├── docs/                 # captures d'écran
 ├── data/
 │   ├── sources.csv       # liste des documents du corpus (titre, URL)
 │   ├── raw/              # PDF du corpus
@@ -387,6 +423,7 @@ python -m rag.retrieval "ma question"   # teste une recherche
 python -m rag.generation "ma question"  # pose une question à l'assistant
 python scripts/demo_generation.py   # démo : sans RAG vs avec RAG, hors sujet
 uvicorn api.main:app --port 8000    # lance l'API (documentation : http://localhost:8000/docs)
+streamlit run app/streamlit_app.py  # lance l'interface (http://localhost:8501), API requise
 pytest                              # lance les tests
 ```
 

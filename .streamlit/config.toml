@@ -1,0 +1,9 @@
+# Configuration Streamlit du projet.
+[server]
+# N'écoute que sur la machine locale : l'interface n'est pas exposée au réseau
+# (par défaut, Streamlit écoute sur toutes les interfaces réseau).
+address = "localhost"
+port = 8501
+
+[browser]
+gatherUsageStats = false
