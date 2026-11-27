@@ -50,7 +50,16 @@ def fake_api(monkeypatch):
             "best_score": 0.79 if refused else 0.88, "retrieval_seconds": 0.1, "generation_seconds": 0 if refused else 90,
         }
 
+    def fake_ask_stream(question, k):
+        r = fake_ask(question, k)
+        yield {"type": "context", "refused": r["refused"], "best_score": r["best_score"],
+               "retrieval_seconds": r["retrieval_seconds"], "sources": r["sources"]}
+        for word in r["answer"].split(" "):
+            yield {"type": "token", "text": word + " "}
+        yield {"type": "done", "generation_seconds": r["generation_seconds"]}
+
     monkeypatch.setattr(api_client, "ask", fake_ask)
+    monkeypatch.setattr(api_client, "ask_stream", fake_ask_stream)
 
 
 def run_app() -> AppTest:

@@ -21,8 +21,10 @@ import threading
 import time
 from contextlib import asynccontextmanager
 
+import json
+
 from fastapi import FastAPI
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from rag.config import TOP_K
@@ -80,7 +82,9 @@ async def lifespan(app: FastAPI):
         from rag.retrieval import get_retriever
 
         get_retriever()
-        get_generator()
+        # Une génération d'un seul token force le chargement du LLM en mémoire
+        # (pour Ollama, sinon il serait chargé à la première vraie question).
+        get_generator().generate([{"role": "user", "content": "Bonjour"}], max_new_tokens=1)
         state["models_loaded"] = True
     yield
 
@@ -104,6 +108,13 @@ def run_answer(question: str, k: int):
 
     with generation_lock:
         return answer(question, k=k)
+
+
+def run_answer_stream(question: str, k: int):
+    from rag.generation import answer_stream
+
+    with generation_lock:
+        yield from answer_stream(question, k=k)
 
 
 def run_search(question: str, k: int):
@@ -139,6 +150,35 @@ def search(body: QuestionIn) -> SearchOut:
     start = time.perf_counter()
     passages = run_search(body.question, body.k)
     return SearchOut(question=body.question, sources=to_sources(passages), seconds=round(time.perf_counter() - start, 3))
+
+
+@app.post("/ask/stream", summary="Poser une question, réponse envoyée au fil de la génération (NDJSON)")
+def ask_stream(body: QuestionIn) -> StreamingResponse:
+    """Streaming : une ligne JSON par événement, envoyée dès qu'elle est prête.
+
+    {"type": "context", "refused": …, "best_score": …, "sources": […]}
+    {"type": "token", "text": "…"}          (répété au fil de la génération)
+    {"type": "done", "generation_seconds": …}
+
+    Le temps total ne change pas, mais les premiers mots s'affichent en
+    quelques secondes au lieu d'attendre la réponse complète.
+    """
+
+    def events():
+        for event in run_answer_stream(body.question, body.k):
+            if event["type"] == "context":
+                event = {
+                    "type": "context",
+                    "refused": event["refused"],
+                    "best_score": round(event["best_score"], 4),
+                    "retrieval_seconds": round(event["retrieval_seconds"], 2),
+                    "sources": [s.model_dump() for s in to_sources(event["passages"])],
+                }
+            elif event["type"] == "done":
+                event = {"type": "done", "generation_seconds": round(event["generation_seconds"], 2)}
+            yield json.dumps(event, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(events(), media_type="application/x-ndjson")
 
 
 @app.post("/ask", response_model=AskOut, summary="Poser une question : réponse sourcée générée par le LLM")

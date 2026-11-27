@@ -1,6 +1,6 @@
 """Tests de la construction du prompt (sans charger le LLM)."""
 
-from rag.generation import NO_ANSWER, SYSTEM_PROMPT, build_messages, format_context
+from rag.generation import FINAL_INSTRUCTIONS, NO_ANSWER, SYSTEM_PROMPT, build_messages, format_context
 from rag.vectorstore import SearchResult
 
 
@@ -16,18 +16,19 @@ PASSAGES = [
 
 def test_context_numbers_passages_with_title_and_page():
     context = format_context(PASSAGES)
-    assert context.startswith("[1] Fiche - Hameçonnage (page 1)\nNe cliquez pas sur les liens.")
-    assert "[2] Fiche - Mots de passe (page 2)\nUtilisez 12 caractères." in context
+    assert context.startswith("Source 1 : Fiche - Hameçonnage (page 1)\nNe cliquez pas sur les liens.")
+    assert "Source 2 : Fiche - Mots de passe (page 2)\nUtilisez 12 caractères." in context
 
 
-def test_messages_have_system_rules_then_sources_and_question():
+def test_messages_have_system_rules_then_sources_question_and_final_instructions():
     messages = build_messages("Que faire ?", PASSAGES)
     assert [m["role"] for m in messages] == ["system", "user"]
     assert messages[0]["content"] == SYSTEM_PROMPT
     user = messages[1]["content"]
-    assert user.index("Sources") < user.index("[1]") < user.index("Question : Que faire ?")
+    assert user.index("Source 1") < user.index("Question : Que faire ?") < user.index(FINAL_INSTRUCTIONS)
 
 
-def test_system_prompt_contains_grounding_rules():
-    assert "UNIQUEMENT" in SYSTEM_PROMPT and "[1]" in SYSTEM_PROMPT
-    assert NO_ANSWER in SYSTEM_PROMPT
+def test_prompt_contains_grounding_and_citation_rules():
+    assert "uniquement" in SYSTEM_PROMPT and "(source 1)" in SYSTEM_PROMPT
+    assert NO_ANSWER in SYSTEM_PROMPT and "AUCUNE" in SYSTEM_PROMPT
+    assert "(source 1)" in FINAL_INSTRUCTIONS

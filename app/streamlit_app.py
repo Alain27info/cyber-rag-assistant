@@ -4,10 +4,9 @@ L'interface ne contient AUCUNE logique RAG : elle appelle l'API de l'étape 7.
 Séparer l'interface (front-end) du moteur (back-end) permet de les faire évoluer,
 de les tester et de les déployer indépendamment.
 
-Déroulé d'une question :
-    1. POST /search  (≈ 0,1 s) : les sources s'affichent tout de suite ;
-    2. POST /ask     (1-2 min) : la réponse rédigée arrive ensuite.
-L'utilisateur voit donc immédiatement sur quels documents la réponse s'appuiera.
+Déroulé d'une question : POST /ask/stream. L'API renvoie d'abord le contexte
+(sources, refus éventuel), puis la réponse morceau par morceau : les premiers
+mots s'affichent en quelques secondes, sans attendre la fin de la génération.
 
 Lancement (l'API doit tourner) :
     streamlit run app/streamlit_app.py
@@ -74,6 +73,11 @@ def render_sources(sources: list[dict]) -> None:
             st.caption(f"« {s['excerpt']}… »")
 
 
+def _chain(first: str, rest):
+    yield first
+    yield from rest
+
+
 def render_assistant(message: dict) -> None:
     if message.get("refused"):
         st.info(message["content"], icon="🤷")
@@ -110,23 +114,39 @@ if question:
         st.markdown(question)
 
     with st.chat_message("assistant"):
+        # Streaming : l'API envoie d'abord le contexte (sources, refus éventuel),
+        # puis la réponse morceau par morceau, affichée au fil de l'eau.
+        info: dict = {}
+
+        def tokens():
+            for event in api_client.ask_stream(question, k):
+                if event["type"] == "token":
+                    yield event["text"]
+                else:
+                    info[event["type"]] = event
+
         try:
-            with st.status("Recherche dans les fiches…", expanded=True) as progress:
-                found = api_client.search(question, k)
-                for s in found["sources"]:
-                    st.write(f"📄 {s['title']}, page {s['page']}")
-                progress.update(label="Rédaction de la réponse (1 à 2 minutes sur processeur)…")
-                result = api_client.ask(question, k)
-                progress.update(label="Réponse prête", state="complete", expanded=False)
+            with st.spinner("Recherche dans les fiches…"):
+                stream = tokens()
+                first = next(stream, "")  # attend le premier mot (contexte déjà reçu)
+            ctx = info["context"]
+            if ctx["refused"]:
+                text = first + "".join(stream)
+                st.info(text, icon="🤷")
+            else:
+                text = st.write_stream(_chain(first, stream))
+            done = info.get("done", {})
             message = {
                 "role": "assistant",
-                "content": result["answer"],
-                "refused": result["refused"],
-                "sources": result["sources"],
-                "meta": f"🎯 pertinence {result['best_score']:.3f} · ⏱ recherche {result['retrieval_seconds']} s, "
-                        f"génération {result['generation_seconds']} s",
+                "content": text,
+                "refused": ctx["refused"],
+                "sources": ctx["sources"],
+                "meta": f"🎯 pertinence {ctx['best_score']:.3f} · ⏱ recherche {ctx['retrieval_seconds']} s, "
+                        f"génération {done.get('generation_seconds', '?')} s",
             }
+            render_sources(message["sources"])
+            st.caption(message["meta"])
         except api_client.ApiError as exc:
             message = {"role": "assistant", "content": str(exc), "error": True}
-        render_assistant(message)
+            render_assistant(message)
     st.session_state.messages.append(message)

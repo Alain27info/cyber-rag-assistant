@@ -24,30 +24,49 @@ Usage :
 
 from __future__ import annotations
 
+import json
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
+from threading import Thread
 
-from rag.config import LLM_MAX_NEW_TOKENS, LLM_MODEL, RELEVANCE_THRESHOLD, TOP_K
+from rag.config import (
+    LLM_BACKEND,
+    LLM_MAX_NEW_TOKENS,
+    LLM_MODEL,
+    OLLAMA_MODEL,
+    OLLAMA_URL,
+    RELEVANCE_THRESHOLD,
+    TOP_K,
+)
 from rag.vectorstore import SearchResult
 
-SYSTEM_PROMPT = """Tu es un assistant de cybersécurité pour les salariés d'une entreprise.
-Tu réponds en français, de façon claire, concrète et concise.
-
-Règles impératives :
-- Réponds UNIQUEMENT à partir des sources fournies. N'invente rien.
-- Cite les sources utilisées avec leur numéro entre crochets, par exemple [1] ou [2].
-- Si les sources ne permettent pas de répondre, réponds exactement :
-  « Je ne trouve pas cette information dans les documents à ma disposition. »
-- Pour une marche à suivre, présente les étapes sous forme de liste."""
+# Version du prompt, reportée dans les fichiers de résultats d'évaluation.
+#   v2 : citations [n], refus « si les sources ne contiennent pas la réponse »
+#   v3 : adapté à qwen2.5:3b, qui (1) confondait [n] avec la numérotation de sa
+#        liste et (2) refusait trop souvent. Citations « (source n) », refus
+#        réservé au cas où AUCUNE source ne parle du sujet.
+PROMPT_VERSION = "v3"
 
 NO_ANSWER = "Je ne trouve pas cette information dans les documents à ma disposition."
 
+SYSTEM_PROMPT = f"""Tu es un assistant de cybersécurité pour les salariés d'une entreprise.
+Tu réponds en français, de façon claire, concrète et concise.
+
+Règles :
+- Utilise uniquement les informations des sources fournies. N'ajoute aucun conseil qui n'y figure pas.
+- Indique la source de chaque information entre parenthèses, par exemple (source 1).
+- Si une source contient ne serait-ce qu'une partie de la réponse, utilise-la.
+- Seulement si AUCUNE source ne parle du sujet de la question, réponds exactement :
+  « {NO_ANSWER} »"""
+
 # Consignes répétées APRÈS la question : un petit modèle tient davantage compte de
 # ce qu'il a lu en dernier que du message système placé au début.
-FINAL_INSTRUCTIONS = f"""Consignes : réponds uniquement avec les informations des sources ci-dessus,
-en 5 points au maximum. Termine chaque point par le numéro de sa source entre crochets, par exemple [1].
-Si les sources ne contiennent pas la réponse, réponds seulement : « {NO_ANSWER} »"""
+FINAL_INSTRUCTIONS = """Consignes : réponds à la question à partir des sources ci-dessus.
+Commence par la réponse la plus directe à la question (un chiffre, un nom, un oui/non…).
+Présente ensuite au plus 5 points sous forme de liste numérotée « 1. », « 2. »…
+Termine chaque point par sa source entre parenthèses, par exemple (source 1)."""
 
 
 @dataclass
@@ -62,11 +81,11 @@ class Answer:
 
 
 def format_context(passages: list[SearchResult]) -> str:
-    """Numérote les passages pour que le LLM puisse les citer : [1], [2]…"""
+    """Numérote les passages pour que le LLM puisse les citer : (source 1)…"""
     blocks = []
     for i, p in enumerate(passages, start=1):
         text = " ".join(p.text.split())  # texte sur une ligne : prompt plus compact
-        blocks.append(f"[{i}] {p.title} (page {p.page})\n{text}")
+        blocks.append(f"Source {i} : {p.title} (page {p.page})\n{text}")
     return "\n\n".join(blocks)
 
 
@@ -76,8 +95,21 @@ def build_messages(question: str, passages: list[SearchResult]) -> list[dict[str
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
 
 
+# --------------------------------------------------------------------------- #
+# Moteurs de génération interchangeables
+# --------------------------------------------------------------------------- #
+# Les deux moteurs ont la même interface : stream(messages) renvoie la réponse
+# morceau par morceau (streaming), generate(messages) la renvoie en entier.
 class Generator:
-    """Charge le LLM une fois, puis génère des réponses."""
+    def stream(self, messages: list[dict[str, str]], max_new_tokens: int = LLM_MAX_NEW_TOKENS) -> Iterator[str]:
+        raise NotImplementedError
+
+    def generate(self, messages: list[dict[str, str]], max_new_tokens: int = LLM_MAX_NEW_TOKENS) -> str:
+        return "".join(self.stream(messages, max_new_tokens)).strip()
+
+
+class TransformersGenerator(Generator):
+    """Hugging Face Transformers + PyTorch, poids en bfloat16 (≈ 5 tokens/s sur CPU)."""
 
     def __init__(self, model_name: str = LLM_MODEL):
         import torch
@@ -88,50 +120,127 @@ class Generator:
         self.model = AutoModelForCausalLM.from_pretrained(model_name, dtype=torch.bfloat16)
         self.model.eval()
 
-    def generate(self, messages: list[dict[str, str]], max_new_tokens: int = LLM_MAX_NEW_TOKENS) -> str:
+    def stream(self, messages, max_new_tokens=LLM_MAX_NEW_TOKENS):
         import torch
+        from transformers import TextIteratorStreamer
 
         # Le « chat template » met le dialogue au format exact vu à l'entraînement
         # (balises <|im_start|>system … <|im_end|>), puis ouvre le tour « assistant ».
         prompt = self.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         inputs = self.tokenizer(prompt, return_tensors="pt")
-        with torch.inference_mode():
-            output = self.model.generate(
-                **inputs,
-                max_new_tokens=max_new_tokens,
-                do_sample=False,          # décodage glouton : réponse déterministe, pas de « créativité »
-                repetition_penalty=1.05,  # évite que le petit modèle tourne en boucle
-            )
-        new_tokens = output[0][inputs["input_ids"].shape[1]:]
-        return self.tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
+        streamer = TextIteratorStreamer(self.tokenizer, skip_prompt=True, skip_special_tokens=True)
+        kwargs = dict(
+            **inputs,
+            max_new_tokens=max_new_tokens,
+            do_sample=False,          # décodage glouton : réponse déterministe, pas de « créativité »
+            repetition_penalty=1.05,  # évite que le petit modèle tourne en boucle
+            streamer=streamer,
+        )
+        # La génération tourne dans un thread ; le streamer nous passe les mots au fil de l'eau.
+        thread = Thread(target=lambda: torch.inference_mode()(self.model.generate)(**kwargs))
+        thread.start()
+        yield from streamer
+        thread.join()
+
+
+class OllamaGenerator(Generator):
+    """Ollama (llama.cpp) : modèle quantifié en 4 bits, noyaux optimisés pour CPU.
+
+    Ollama tourne comme un service local (http://localhost:11434) ; on lui envoie
+    le même dialogue system/user et il renvoie la réponse en streaming (une ligne
+    JSON par morceau). Le dernier message contient des statistiques de vitesse.
+    """
+
+    def __init__(self, model: str = OLLAMA_MODEL, url: str = OLLAMA_URL):
+        self.model, self.url = model, url
+        self.last_stats: dict = {}
+
+    def stream(self, messages, max_new_tokens=LLM_MAX_NEW_TOKENS):
+        import httpx
+
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "stream": True,
+            "keep_alive": "30m",  # garde le modèle en mémoire entre deux questions
+            "options": {
+                "temperature": 0,  # équivalent du décodage glouton : réponse déterministe
+                "num_predict": max_new_tokens,
+                "repeat_penalty": 1.05,
+                "num_ctx": 4096,   # fenêtre de contexte (prompt + réponse), en tokens
+            },
+        }
+        with httpx.stream("POST", f"{self.url}/api/chat", json=payload, timeout=300) as r:
+            r.raise_for_status()
+            for line in r.iter_lines():
+                if not line:
+                    continue
+                chunk = json.loads(line)
+                if chunk.get("done"):
+                    self.last_stats = chunk
+                    break
+                yield chunk["message"]["content"]
 
 
 @lru_cache(maxsize=1)
 def get_generator() -> Generator:
-    return Generator()
+    return OllamaGenerator() if LLM_BACKEND == "ollama" else TransformersGenerator()
 
 
-def answer(question: str, k: int = TOP_K, threshold: float = RELEVANCE_THRESHOLD) -> Answer:
-    """Pipeline RAG complet : recherche, garde-fou de pertinence, puis génération."""
+# --------------------------------------------------------------------------- #
+# Pipeline
+# --------------------------------------------------------------------------- #
+@dataclass
+class Context:
+    """Résultat de la phase « recherche + garde-fou », avant la génération."""
+
+    passages: list[SearchResult]
+    best_score: float
+    retrieval_seconds: float
+    refused: bool
+
+
+def prepare(question: str, k: int = TOP_K, threshold: float = RELEVANCE_THRESHOLD) -> Context:
     from rag.retrieval import get_retriever
 
     retriever = get_retriever()
     start = time.perf_counter()
     best_score = retriever.dense(question, n=1)[0][1]
     passages = retriever.retrieve(question, k=k)
-    retrieval_seconds = time.perf_counter() - start
-
     # Garde-fou : si même le meilleur passage est peu similaire à la question,
     # le corpus ne traite probablement pas le sujet. On ne sollicite pas le LLM,
-    # qui risquerait d'inventer une réponse (et on économise ~1 minute).
-    if best_score < threshold:
-        return Answer(question, NO_ANSWER, [], retrieval_seconds, 0.0, best_score, refused=True)
+    # qui risquerait d'inventer une réponse.
+    refused = best_score < threshold
+    return Context([] if refused else passages, best_score, time.perf_counter() - start, refused)
 
+
+def answer(question: str, k: int = TOP_K, threshold: float = RELEVANCE_THRESHOLD) -> Answer:
+    """Pipeline RAG complet : recherche, garde-fou de pertinence, puis génération."""
+    ctx = prepare(question, k, threshold)
+    if ctx.refused:
+        return Answer(question, NO_ANSWER, [], ctx.retrieval_seconds, 0.0, ctx.best_score, refused=True)
     start = time.perf_counter()
-    text = get_generator().generate(build_messages(question, passages))
-    generation_seconds = time.perf_counter() - start
+    text = get_generator().generate(build_messages(question, ctx.passages))
+    return Answer(question, text, ctx.passages, ctx.retrieval_seconds, time.perf_counter() - start, ctx.best_score)
 
-    return Answer(question, text, passages, retrieval_seconds, generation_seconds, best_score)
+
+def answer_stream(question: str, k: int = TOP_K, threshold: float = RELEVANCE_THRESHOLD) -> Iterator[dict]:
+    """Même pipeline, en streaming : une suite d'événements.
+
+    {"type": "context", ...}  sources, score, refus éventuel (immédiat)
+    {"type": "token", "text"} morceaux de réponse, au fil de la génération
+    {"type": "done", ...}     temps de génération
+    """
+    ctx = prepare(question, k, threshold)
+    yield {"type": "context", "passages": ctx.passages, "best_score": ctx.best_score,
+           "retrieval_seconds": ctx.retrieval_seconds, "refused": ctx.refused}
+    start = time.perf_counter()
+    if ctx.refused:
+        yield {"type": "token", "text": NO_ANSWER}
+    else:
+        for piece in get_generator().stream(build_messages(question, ctx.passages)):
+            yield {"type": "token", "text": piece}
+    yield {"type": "done", "generation_seconds": time.perf_counter() - start}
 
 
 def print_answer(ans: Answer) -> None:

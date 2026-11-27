@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+from collections.abc import Iterator
 
 import httpx
 
@@ -43,6 +45,24 @@ def search(question: str, k: int) -> dict:
 
 def ask(question: str, k: int) -> dict:
     return _post("/ask", question, k, timeout=ASK_TIMEOUT)
+
+
+def ask_stream(question: str, k: int) -> Iterator[dict]:
+    """Réponse en streaming : événements context, token (répétés), done."""
+    try:
+        with httpx.stream("POST", f"{API_URL}/ask/stream", json={"question": question, "k": k}, timeout=ASK_TIMEOUT) as r:
+            if r.status_code == 422:
+                r.read()
+                raise ApiError(f"Question invalide : {r.json()['detail'][0]['msg']}")
+            if r.status_code != 200:
+                raise ApiError(f"Erreur de l'API (HTTP {r.status_code}).")
+            for line in r.iter_lines():
+                if line:
+                    yield json.loads(line)
+    except httpx.ConnectError as exc:
+        raise ApiError(f"L'API est injoignable à {API_URL}. Lancez-la avec : uvicorn api.main:app --port 8000") from exc
+    except httpx.TimeoutException as exc:
+        raise ApiError("L'API a mis trop de temps à répondre.") from exc
 
 
 def source_link(source: dict) -> str:

@@ -28,7 +28,14 @@ def client(monkeypatch):
             return Answer(question, NO_ANSWER, [], 0.01, 0.0, 0.83, refused=True)
         return Answer(question, "Changez votre mot de passe. [1]", [PASSAGE], 0.05, 1.5, 0.88)
 
+    def fake_stream(question, k):
+        yield {"type": "context", "passages": [PASSAGE], "best_score": 0.88, "retrieval_seconds": 0.05, "refused": False}
+        yield {"type": "token", "text": "Changez "}
+        yield {"type": "token", "text": "votre mot de passe. [1]"}
+        yield {"type": "done", "generation_seconds": 1.5}
+
     monkeypatch.setattr(api, "run_answer", fake_answer)
+    monkeypatch.setattr(api, "run_answer_stream", fake_stream)
     monkeypatch.setattr(api, "run_search", lambda question, k: [PASSAGE] * min(k, 2))
     with TestClient(api.app) as c:
         yield c
@@ -58,6 +65,17 @@ def test_ask_returns_answer_with_numbered_sources(client):
 def test_ask_out_of_scope_is_refused(client):
     body = client.post("/ask", json={"question": "Configurer un routeur Cisco"}).json()
     assert body["refused"] is True and body["answer"] == NO_ANSWER and body["sources"] == []
+
+
+def test_ask_stream_sends_context_then_tokens_then_done(client):
+    import json
+
+    with client.stream("POST", "/ask/stream", json={"question": "J'ai cliqué sur un lien"}) as r:
+        assert r.headers["content-type"].startswith("application/x-ndjson")
+        events = [json.loads(line) for line in r.iter_lines() if line]
+    assert [e["type"] for e in events] == ["context", "token", "token", "done"]
+    assert events[0]["sources"][0]["title"] == "Fiche réflexe - L'hameçonnage"
+    assert "".join(e["text"] for e in events if e["type"] == "token") == "Changez votre mot de passe. [1]"
 
 
 def test_search_respects_k(client):

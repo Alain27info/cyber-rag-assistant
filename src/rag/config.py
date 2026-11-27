@@ -1,5 +1,6 @@
 """Configuration centralisée du projet (chemins, modèles, hyperparamètres)."""
 
+import os
 from pathlib import Path
 
 # --- Chemins ---------------------------------------------------------------
@@ -19,8 +20,13 @@ RETRIEVAL_METHOD = "dense"  # "dense", "bm25" ou "hybrid" (voir eval/evaluate_re
 # Modèle d'embeddings multilingue (gère bien le français)
 EMBEDDING_MODEL = "intfloat/multilingual-e5-small"
 
-# LLM de génération (local, Hugging Face Transformers)
-LLM_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
+# LLM de génération (local). Deux moteurs interchangeables :
+#   "ollama"       : llama.cpp via Ollama, modèle quantifié 4 bits (rapide sur CPU)
+#   "transformers" : Hugging Face Transformers + PyTorch, bfloat16
+LLM_BACKEND = os.getenv("CYBERRAG_LLM_BACKEND", "ollama")
+OLLAMA_MODEL = os.getenv("CYBERRAG_OLLAMA_MODEL", "qwen2.5:3b")
+OLLAMA_URL = "http://localhost:11434"
+LLM_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"  # modèle du moteur "transformers"
 LLM_MAX_NEW_TOKENS = 300  # longueur maximale de la réponse (≈ 200 mots)
 
 # Garde-fou : en dessous de ce score cosinus pour le meilleur passage, la question
