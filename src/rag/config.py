@@ -14,7 +14,7 @@ SOURCES_FILE = DATA_DIR / "sources.csv" # liste des documents du corpus
 # --- Hyperparamètres (ajustés aux étapes suivantes) ------------------------
 CHUNK_SIZE = 800        # nombre de caractères par segment
 CHUNK_OVERLAP = 150     # chevauchement entre segments consécutifs
-TOP_K = 4               # nombre de segments récupérés par question
+TOP_K = int(os.getenv("CYBERRAG_TOP_K", "3"))  # segments récupérés par question (3 : voir README, Évaluation)
 RETRIEVAL_METHOD = "dense"  # "dense", "bm25" ou "hybrid" (voir eval/evaluate_retrieval.py)
 
 # Modèle d'embeddings multilingue (gère bien le français)
@@ -27,7 +27,10 @@ LLM_BACKEND = os.getenv("CYBERRAG_LLM_BACKEND", "ollama")
 OLLAMA_MODEL = os.getenv("CYBERRAG_OLLAMA_MODEL", "qwen2.5:3b")
 OLLAMA_URL = "http://localhost:11434"
 LLM_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"  # modèle du moteur "transformers"
-LLM_MAX_NEW_TOKENS = 300  # longueur maximale de la réponse (≈ 200 mots)
+LLM_MAX_NEW_TOKENS = int(os.getenv("CYBERRAG_MAX_TOKENS", "200"))  # longueur max. de la réponse
+ANSWER_MAX_POINTS = int(os.getenv("CYBERRAG_MAX_POINTS", "4"))     # nombre max. de points demandés
+# L'écriture représente ~60 % du temps de réponse : des réponses plus courtes sont
+# le levier de vitesse le plus efficace (voir scripts/benchmark_llm.py).
 
 # Garde-fou : en dessous de ce score cosinus pour le meilleur passage, la question
 # est jugée hors du corpus et le LLM n'est pas appelé. Calibré sur 30 questions du

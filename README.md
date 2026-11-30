@@ -318,7 +318,8 @@ uvicorn api.main:app --port 8000
 |---|---|---|
 | `GET /health` | état du service, modèles chargés ou non | instantané |
 | `POST /search` | passages pertinents seuls, sans LLM | < 1 s |
-| `POST /ask` | réponse complète générée et sourcée | 1 à 2 min |
+| `POST /ask` | réponse complète générée et sourcée | ~15 s (Ollama 3B) |
+| `POST /ask/stream` | même réponse, envoyée mot par mot (NDJSON) | premiers mots en quelques secondes |
 | `GET /docs` | documentation interactive (Swagger), générée automatiquement | — |
 
 Exemple de requête et de réponse pour `POST /ask` :
@@ -367,9 +368,10 @@ logique RAG : le moteur (API) et l'interface sont séparés, ce qui permet de le
 alors que la source [1] indique « au minimum 12 ». Le LLM avait la bonne information
 sous les yeux et l'a déformée. Ce type d'erreur de fidélité est mesuré à l'étape 9.*
 
-- **Les sources d'abord, puis la réponse.** L'interface appelle `/search` (environ 0,1 s)
-  et affiche aussitôt les fiches trouvées, puis `/ask` (1 à 2 min) pour la réponse
-  rédigée. L'utilisateur sait tout de suite sur quoi la réponse va s'appuyer.
+- **Les sources d'abord, puis la réponse mot par mot.** L'interface appelle
+  `/ask/stream` : les fiches trouvées s'affichent en moins d'une seconde, puis la
+  réponse s'écrit au fil de la génération. L'utilisateur sait tout de suite sur quoi la
+  réponse va s'appuyer, et voit ce qui se passe (« le modèle lit les sources… »).
 - **Des sources vérifiables.** Chaque source est un lien vers le PDF officiel, ouvert
   directement à la bonne page (`…pdf#page=2`).
 - **Un refus explicite.** Une question hors du corpus est affichée comme telle, pas
@@ -492,21 +494,26 @@ Les métriques de réponse sont **automatiques, déterministes et explicables**,
 
 ### Résultats des réponses (14 questions)
 
-| Métrique | Transformers 1.5B, prompt v2 | Ollama 3B, prompt v2 | **Ollama 3B, prompt v3** |
-|---|---:|---:|---:|
-| Bonne fiche parmi les sources | 100 % | 100 % | **100 %** |
-| Faits clés présents | 61 % | 64 % | **75 %** |
-| Réponses complètes | 57 % | 64 % | **71 %** |
-| Nombre absent des sources | 14 % | 0 % | 7 %¹ |
-| Erreur connue (« 8 caractères ») | 7 % | 0 % | **0 %** |
-| Au moins une citation | 71 % | 86 % | **100 %** |
-| Citation vers une source inexistante | 14 % | 29 % | **0 %** |
-| Refus à tort par le LLM | 0 % | 21 % | 7 %² |
-| Temps de génération moyen | 126 s | 27 s | **32 s** |
+| Métrique | Transformers 1.5B, v2 | Ollama 3B, v2 | Ollama 3B, v3 | Ollama 3B, v4 | **Ollama 3B, v4 rapide** |
+|---|---:|---:|---:|---:|---:|
+| Segments (k) / réponse max | 4 / 300 tok. | 4 / 300 | 4 / 300 | 4 / 300 | **3 / 200** |
+| Bonne fiche parmi les sources | 100 % | 100 % | 100 % | 100 % | **100 %** |
+| Faits clés présents | 61 % | 64 % | 75 % | 75 % | **71 %** |
+| Réponses complètes | 57 % | 64 % | 71 % | 71 % | **71 %** |
+| Nombre absent des sources | 14 % | 0 % | 0 % | 0 % | **0 %** |
+| Erreur connue (« 8 caractères ») | 7 % | 0 % | 0 % | 0 % | **0 %** |
+| Au moins une citation | 71 % | 86 % | 100 % | 100 % | **100 %** |
+| Citation vers une source inexistante | 14 % | 29 % | 0 % | 0 % | **0 %** |
+| Refus à tort par le LLM | 0 % | 21 % | 7 %¹ | 0 % | **0 %** |
+| Temps du LLM (lecture + écriture) | 126 s | 27 s | 32 s | 22 s | **14 s** |
 
-¹ Faux positif à la relecture : le modèle a doublé la numérotation (« 3. 3. … »).
-² Réponse incohérente plutôt que refus : elle commence par « je ne trouve pas », puis
+¹ Réponse incohérente plutôt que refus : elle commence par « je ne trouve pas », puis
 répond correctement.
+
+*Les métriques ont été corrigées en cours de route, puis recalculées pour toutes les
+configurations avec la même grille (`--rescore`) : la numérotation doublée par le
+modèle (« 3. 3. … ») était comptée comme un chiffre inventé, et un fait attendu exigeait
+« mot de passe » au singulier alors que « changez vos mots de passe » est juste.*
 
 **Ce que montrent ces chiffres** :
 
@@ -516,8 +523,15 @@ répond correctement.
   citations `[n]` avec la numérotation de sa liste et refusait 21 % des questions par
   excès de prudence. Le prompt v3 (citations « (source n) », refus réservé au cas où
   aucune source ne parle du sujet, réponse directe en premier) corrige ces deux défauts.
-- **Bilan** : 5,5 fois plus rapide, faits clés de 61 % à 75 %, plus de chiffre déformé
-  ni de citation invalide.
+- Le **prompt v4** ne demande une réponse courte (« 12 », « Non ») que si la question
+  en attend une : v3 commençait par « 1. Non » sur des questions ouvertes.
+- **Réglage retenu, « v4 rapide »** : 3 segments et des réponses de 4 points au plus.
+  Le temps du LLM baisse d'environ 35 % (22 s → 14 s) pour une perte d'environ une
+  demi-question sur 14 en faits clés, un écart faible au vu de la taille du jeu de test.
+  L'écriture représente la majeure partie du temps : raccourcir les réponses est le
+  levier le plus efficace. Les réglages restent modifiables dans `config.py`.
+- **Bilan** : environ 9 fois plus rapide qu'au départ (126 s → 14 s), faits clés de
+  61 % à 71 %, plus de chiffre déformé ni de citation invalide.
 
 ### Garde-fou sur 24 questions jamais vues
 

@@ -24,7 +24,8 @@ import re
 
 # Deux formats de citation : « [1] » (prompt v2) et « (source 1) », « (sources 1 et 3) » (prompt v3).
 CITATION_RE = re.compile(r"\[(\d+)\]|\(sources?\s*(\d+(?:\s*(?:,|et)\s*\d+)*)\)", re.IGNORECASE)
-LIST_MARKER_RE = re.compile(r"^[\s*]*\d+[.)]\**\s", re.MULTILINE)  # « 1. » ou « **1.** » en début de ligne
+# « 1. », « **1.** » ou numérotation doublée « 1. 1. » en début de ligne
+LIST_MARKER_RE = re.compile(r"^(?:[\s*]*\d+[.)]\**\s)+", re.MULTILINE)
 NUMBER_RE = re.compile(r"\d+")
 
 

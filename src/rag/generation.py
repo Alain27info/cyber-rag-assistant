@@ -32,6 +32,7 @@ from functools import lru_cache
 from threading import Thread
 
 from rag.config import (
+    ANSWER_MAX_POINTS,
     LLM_BACKEND,
     LLM_MAX_NEW_TOKENS,
     LLM_MODEL,
@@ -47,7 +48,10 @@ from rag.vectorstore import SearchResult
 #   v3 : adapté à qwen2.5:3b, qui (1) confondait [n] avec la numérotation de sa
 #        liste et (2) refusait trop souvent. Citations « (source n) », refus
 #        réservé au cas où AUCUNE source ne parle du sujet.
-PROMPT_VERSION = "v3"
+#   v4 : la réponse directe (chiffre, nom, oui/non) n'est demandée que si la
+#        question en appelle une ; v3 produisait « 1. Non » sur des questions
+#        ouvertes (« Comment sécuriser mon Wi-Fi ? »).
+PROMPT_VERSION = "v4"
 
 NO_ANSWER = "Je ne trouve pas cette information dans les documents à ma disposition."
 
@@ -63,9 +67,10 @@ Règles :
 
 # Consignes répétées APRÈS la question : un petit modèle tient davantage compte de
 # ce qu'il a lu en dernier que du message système placé au début.
-FINAL_INSTRUCTIONS = """Consignes : réponds à la question à partir des sources ci-dessus.
-Commence par la réponse la plus directe à la question (un chiffre, un nom, un oui/non…).
-Présente ensuite au plus 5 points sous forme de liste numérotée « 1. », « 2. »…
+FINAL_INSTRUCTIONS = f"""Consignes : réponds à la question à partir des sources ci-dessus.
+Si la question attend une réponse courte (un chiffre, un nom, un oui ou un non), donne-la d'abord en une phrase.
+Sinon, commence directement par la liste.
+Présente au plus {ANSWER_MAX_POINTS} points sous forme de liste numérotée « 1. », « 2. »…
 Termine chaque point par sa source entre parenthèses, par exemple (source 1)."""
 
 

@@ -17,6 +17,14 @@ def test_numbers_ignore_paren_citations_and_bold_list_markers():
     assert numbers("**1.** Au moins 12 caractères (source 3).") == {"12"}
 
 
+def test_numbers_ignore_doubled_list_markers():
+    assert numbers("3. 3. Appelez le 0 805 805 817 (source 1)") == {"0", "805", "817"}
+
+
+def test_fact_patterns_accept_plural():
+    assert fact_recall("Changez tous vos mots de passe", [r"chang\w*.{0,40}mots? de passe"]) == 1.0
+
+
 def test_llm_refused():
     no = "Je ne trouve pas cette information dans les documents à ma disposition."
     assert llm_refused("Je ne trouve pas cette information dans les documents à ma disposition", no)

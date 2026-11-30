@@ -45,7 +45,7 @@ with st.sidebar:
     else:
         st.success("API en ligne", icon="🟢")
 
-    k = st.slider("Segments récupérés (k)", min_value=1, max_value=8, value=4,
+    k = st.slider("Segments récupérés (k)", min_value=1, max_value=8, value=3,
                   help="Nombre de segments du corpus donnés au LLM. Plus k est grand, plus le contexte est riche… et la réponse lente.")
 
     st.subheader("Exemples")

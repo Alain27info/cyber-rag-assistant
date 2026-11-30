@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from rag.config import LLM_BACKEND, LLM_MODEL, OLLAMA_MODEL
+from rag.config import ANSWER_MAX_POINTS, LLM_BACKEND, LLM_MAX_NEW_TOKENS, LLM_MODEL, OLLAMA_MODEL, TOP_K
 from rag.evaluation import citation_check, fact_recall, forbidden_hits, llm_refused, unsupported_numbers
 from rag.generation import FINAL_INSTRUCTIONS, NO_ANSWER, PROMPT_VERSION, answer, prepare
 
@@ -103,9 +103,12 @@ def main() -> None:
         rescore(Path(sys.argv[sys.argv.index("--rescore") + 1]))
         return
     model = OLLAMA_MODEL if LLM_BACKEND == "ollama" else LLM_MODEL.split("/")[-1]
-    out = RESULTS_DIR / f"answers_{LLM_BACKEND}_{model.replace(':', '-')}_prompt-{PROMPT_VERSION}.jsonl"
+    # Les réglages par défaut gardent le nom court ; les autres sont indiqués dans le nom.
+    settings = "" if (TOP_K, LLM_MAX_NEW_TOKENS, ANSWER_MAX_POINTS) == (4, 300, 5) else         f"_k{TOP_K}-tok{LLM_MAX_NEW_TOKENS}-pts{ANSWER_MAX_POINTS}"
+    out = RESULTS_DIR / f"answers_{LLM_BACKEND}_{model.replace(':', '-')}_prompt-{PROMPT_VERSION}{settings}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
-    print(f"Moteur : {LLM_BACKEND} / {model} | prompt {PROMPT_VERSION}")
+    print(f"Moteur : {LLM_BACKEND} / {model} | prompt {PROMPT_VERSION} | k={TOP_K}, "
+          f"{LLM_MAX_NEW_TOKENS} tokens max, {ANSWER_MAX_POINTS} points max")
     rows = []
     start = time.perf_counter()
     with out.open("w", encoding="utf-8") as f:
