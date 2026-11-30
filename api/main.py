@@ -81,7 +81,12 @@ async def lifespan(app: FastAPI):
         from rag.generation import get_generator
         from rag.retrieval import get_retriever
 
+        from rag.embeddings import embed_query
+
         get_retriever()
+        # E5 est chargé à son premier usage : on le force ici, sinon la première
+        # question paierait ce chargement (plusieurs secondes).
+        embed_query("échauffement")
         # Une génération d'un seul token force le chargement du LLM en mémoire
         # (pour Ollama, sinon il serait chargé à la première vraie question).
         get_generator().generate([{"role": "user", "content": "Bonjour"}], max_new_tokens=1)

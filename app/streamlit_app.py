@@ -118,22 +118,26 @@ if question:
         # puis la réponse morceau par morceau, affichée au fil de l'eau.
         info: dict = {}
 
-        def tokens():
-            for event in api_client.ask_stream(question, k):
+        def tokens(events):
+            for event in events:
                 if event["type"] == "token":
                     yield event["text"]
                 else:
                     info[event["type"]] = event
 
         try:
+            events = api_client.ask_stream(question, k)
             with st.spinner("Recherche dans les fiches…"):
-                stream = tokens()
-                first = next(stream, "")  # attend le premier mot (contexte déjà reçu)
-            ctx = info["context"]
+                ctx = next(events)  # le contexte arrive en premier (< 1 s)
             if ctx["refused"]:
-                text = first + "".join(stream)
+                text = "".join(tokens(events))
                 st.info(text, icon="🤷")
             else:
+                # Les sources s'affichent tout de suite, pendant que le LLM les lit.
+                render_sources(ctx["sources"])
+                stream = tokens(events)
+                with st.spinner("Le modèle lit les sources et prépare sa réponse…"):
+                    first = next(stream, "")
                 text = st.write_stream(_chain(first, stream))
             done = info.get("done", {})
             message = {
@@ -144,7 +148,6 @@ if question:
                 "meta": f"🎯 pertinence {ctx['best_score']:.3f} · ⏱ recherche {ctx['retrieval_seconds']} s, "
                         f"génération {done.get('generation_seconds', '?')} s",
             }
-            render_sources(message["sources"])
             st.caption(message["meta"])
         except api_client.ApiError as exc:
             message = {"role": "assistant", "content": str(exc), "error": True}
