@@ -28,3 +28,6 @@ Thumbs.db
 
 # Configuration locale de Claude Code
 .claude/
+
+# Préparation personnelle (non publiée)
+entretien/
